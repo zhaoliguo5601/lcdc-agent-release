@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">立橙执行端</string>
+    <string name="acc_desc">立橙执行端无障碍服务：读取当前界面控件并执行点击，仅接受本机令牌指令</string>
+</resources>
