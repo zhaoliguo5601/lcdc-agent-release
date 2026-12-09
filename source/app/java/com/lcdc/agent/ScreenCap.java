@@ -25,6 +25,7 @@ import java.nio.ByteBuffer;
 public class ScreenCap {
 
     private static final String TAG = "LcdcCap";
+    public static volatile String lastErr = "";
     private static MediaProjection mp;
     private static VirtualDisplay vd;
     private static ImageReader ir;
@@ -57,23 +58,29 @@ public class ScreenCap {
                     ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             mp = mgr.getMediaProjection(resultCode, data);
             if (mp == null) {
-                Log.e(TAG, "getMediaProjection null (code=" + resultCode + ")");
+                lastErr = "getMediaProjection null code=" + resultCode;
+                Log.e(TAG, lastErr);
                 return;
             }
             if (Build.VERSION.SDK_INT >= 34) {
                 mp.registerCallback(new MediaProjection.Callback() {
                     @Override public void onStop() {
                         ready = false;
-                        Log.w(TAG, "projection stopped by system");
+                        lastErr = "projection stopped by system";
+                        Log.w(TAG, lastErr);
                     }
                 }, null);
             }
             WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
             android.util.DisplayMetrics m = new android.util.DisplayMetrics();
             boolean got = false;
-            if (Build.VERSION.SDK_INT >= 30 && ctx.getDisplay() != null) {
-                try { ctx.getDisplay().getRealMetrics(m); got = true; } catch (Throwable ignored) { }
-            }
+            // Application Context 没有关联 display，Android 14+ 调 ctx.getDisplay() 会抛
+            // UnsupportedOperationException，必须走 DisplayManager 取默认屏
+            try {
+                DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+                android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+                if (d != null) { d.getRealMetrics(m); got = true; }
+            } catch (Throwable ignored) { }
             if (!got) wm.getDefaultDisplay().getRealMetrics(m);
             sw = m.widthPixels;
             sh = m.heightPixels;
@@ -82,9 +89,11 @@ public class ScreenCap {
             vd = mp.createVirtualDisplay("lcdc-cap", sw, sh, sdpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.getSurface(), null, null);
             ready = vd != null;
+            lastErr = ready ? "" : "createVirtualDisplay null";
             Log.i(TAG, "start " + sw + "x" + sh + " dpi=" + sdpi + " ok=" + ready);
         } catch (Throwable e) {
             ready = false;
+            lastErr = "start fail: " + e;
             Log.e(TAG, "start fail", e);
         }
     }

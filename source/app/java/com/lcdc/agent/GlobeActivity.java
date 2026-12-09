@@ -43,6 +43,16 @@ public class GlobeActivity extends Activity {
     private PulseButton pulse;
     private boolean focused = false;
 
+    /** 一次性抓帧：只申请一次 MediaProjection，截完给云端看，30 分钟后自动释放 */
+    private static final int REQ_SHOT = 4001;
+    private static final long SHOT_TTL_MS = 30 * 60 * 1000L;
+    private final Runnable shotExpire = new Runnable() {
+        @Override public void run() {
+            ScreenCap.stop();
+            toast("截图授权已回收");
+        }
+    };
+
     private LinearLayout panel;
     private TextView bigNum, bigUnit, m1, m2, m3, v1, v2, v3;
     private TextView ipSelf, ipPeer;
@@ -66,6 +76,12 @@ public class GlobeActivity extends Activity {
 
         goImmersive();
 
+        if (getIntent() != null && getIntent().getBooleanExtra("shot", false)) {
+            ui.postDelayed(new Runnable() {
+                @Override public void run() { requestShotAuth(); }
+            }, 400);
+        }
+
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF03050A);
 
@@ -83,15 +99,19 @@ public class GlobeActivity extends Activity {
         bigTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         bigTitle.setTypeface(Typeface.DEFAULT_BOLD);
         bigTitle.setLetterSpacing(0.01f);
+        // 隐藏入口：长按标题 = 一次性抓帧（不改界面、不加按钮）
+        bigTitle.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { requestShotAuth(); return true; }
+        });
         headBox.addView(bigTitle);
 
         TextView subLine = new TextView(this);
-        subLine.setText("数据中心安装器 · 测试台 · " + Build.MODEL + " · " + wifiLabel());
+        subLine.setText("数据中心安装器 · 测试台 · " + Build.MODEL);
         subLine.setTextColor(0xFF7A8494);
-        subLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        subLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         subLine.setSingleLine(true);
         subLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        subLine.setMaxWidth(dp(210));
+        subLine.setMaxWidth(dp(258));
         LinearLayout.LayoutParams slpSub = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         slpSub.topMargin = dp(3);
@@ -102,7 +122,7 @@ public class GlobeActivity extends Activity {
         verTv = new TextView(this);
         verTv.setText("v" + Updater.version(this));
         verTv.setTextColor(0xFF7FD1FF);
-        verTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        verTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         verRow.addView(verTv);
         verTv.post(new Runnable() {
             @Override public void run() {
@@ -116,13 +136,24 @@ public class GlobeActivity extends Activity {
                 verTv.invalidate();
             }
         });
+        // Wi-Fi 段从副标题挪到版本行：副标题被 IP 区压住，这里不会再遮
+        wifiTv = new TextView(this);
+        wifiTv.setText(wifiLabel());
+        wifiTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        wifiTv.setTextColor(0xFF8B94A3);
+        wifiTv.setSingleLine(true);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wlp.leftMargin = dp(10);
+        verRow.addView(wifiTv, wlp);
+
         speedTv = new TextView(this);
         speedTv.setText("\u2191--  \u2193--");
-        speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         speedTv.setTextColor(0xFF8B94A3);
         LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        splp.leftMargin = dp(14);
+        splp.leftMargin = dp(12);
         verRow.addView(speedTv, splp);
         LinearLayout.LayoutParams vrlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -565,40 +596,10 @@ public class GlobeActivity extends Activity {
                 copyToClip(diagText());
                 toast("诊断已复制");
                 break;
-            case 3:
-                showAddrDialog();
-                break;
         }
     }
 
-    // 服务地址：老页面的入口搬过来，改完立刻重连
-    private void showAddrDialog() {
-        android.widget.EditText et = new android.widget.EditText(this);
-        String cur = getSharedPreferences("lcdc", MODE_PRIVATE).getString("url", "");
-        et.setText(cur);
-        et.setSelection(et.getText().length());
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        et.setSingleLine(true);
-        et.setHint("http://主机:端口");
-        int pad = dp(16);
-        android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
-        wrap.setPadding(pad, dp(8), pad, 0);
-        wrap.addView(et);
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("服务地址")
-                .setView(wrap)
-                .setPositiveButton("保存并重连", new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int w) {
-                        String u = et.getText().toString().trim();
-                        if (u.isEmpty()) { toast("地址不能为空"); return; }
-                        getSharedPreferences("lcdc", MODE_PRIVATE).edit().putString("url", u).apply();
-                        toast("已保存，正在重连");
-                        AgentService.restart(GlobeActivity.this);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
+
 
     private void copyToClip(String t) {
         try {
@@ -619,7 +620,6 @@ public class GlobeActivity extends Activity {
         try {
             sb.append("看门狗：").append(Watchdog.healthy() ? "正常" : "待修").append('\n');
             sb.append("网络：").append(NetGuard.stateText()).append('\n');
-            sb.append("尾网：").append(tsText).append('\n');
         } catch (Throwable ignored) {}
         return sb.toString();
     }
@@ -631,7 +631,6 @@ public class GlobeActivity extends Activity {
     // ================= 顶部信息卡：系统层 / 通信层 / 链路层 =================
     private TextView ipPub;
     private TextView[] sysTv, comTv;
-    private final TextView[] infoVals = new TextView[8];
 
     private TextView tinyIp() {
         TextView t = new TextView(this);
@@ -666,11 +665,11 @@ public class GlobeActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
 
         // 系统层：4 列定宽（无障碍 | 自启 | 通知 | 电池）
-        final int[] sx = {0, 70, 130, 168};
+        final int[] sx = {0, 82, 152, 200};
         sysTv = new TextView[4];
         FrameLayout sysRow = new FrameLayout(this);
         for (int i = 0; i < 4; i++) {
-            TextView t = line(9.5f);
+            TextView t = line(11f);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.leftMargin = dp(sx[i]);
@@ -680,18 +679,24 @@ public class GlobeActivity extends Activity {
         bindSysTap();
         card.addView(sysRow, rowLp(0, 0));
 
-        // 通信层：只留网络自切（蓝牙握手/同网识别/声波互联属数据中心，守护不再显示）
-        final int[] cx = {0};
-        comTv = new TextView[1];
+        // 通信层：网络自切 + 截图（截图属高频操作，放权限排，不进底栏）
+        final int[] cx = {0, 84};
+        comTv = new TextView[2];
         FrameLayout comRow = new FrameLayout(this);
-        for (int i = 0; i < 1; i++) {
-            TextView t = line(9.5f);
+        for (int i = 0; i < 2; i++) {
+            TextView t = line(11f);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.leftMargin = dp(cx[i]);
             comRow.addView(t, lp);
             comTv[i] = t;
         }
+        comTv[1].setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (ScreenCap.isReady()) toast("截图已就绪 · 30 分钟内有效");
+                else requestShotAuth();
+            }
+        });
         card.addView(comRow, rowLp(6, 0));
 
         // 链路文字行整组撤掉：这条链在数据中心端到端里看，守护页只留身份+权限+人机数
@@ -701,7 +706,7 @@ public class GlobeActivity extends Activity {
                 Gravity.TOP | Gravity.START);
         clp.leftMargin = dp(24);
         clp.rightMargin = dp(16);
-        clp.topMargin = statusBarH() + dp(92);
+        clp.topMargin = statusBarH() + dp(100);
         root.addView(card, clp);
     }
 
@@ -780,7 +785,7 @@ public class GlobeActivity extends Activity {
             Caps.Item it = find(caps, sysKeys[i]);
             boolean ok = it != null && it.ok;
             TextView t = sysTv[i];
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             t.setText(sysNames[i] + (ok ? " \u2713" : " \u2717"));
             t.setTextColor(ok ? 0xFF5EE59A : 0xFF5A6472);
         }
@@ -788,15 +793,14 @@ public class GlobeActivity extends Activity {
         boolean naOk = na != null && na.ok;
         comTv[0].setText("\u7f51\u7edc\u81ea\u5207" + (naOk ? " \u2713" : " \u2717"));
         comTv[0].setTextColor(naOk ? 0xFF5EE59A : 0xFF5A6472);
+        boolean shotOk = ScreenCap.isReady();
+        comTv[1].setText("\u622a\u56fe" + (shotOk ? " \u2713" : " \u25cb"));
+        comTv[1].setTextColor(shotOk ? 0xFF5EE59A : 0xFF7FD1FF);
+        if (wifiTv != null) {
+            String wl = wifiLabel();
+            if (!wl.contentEquals(wifiTv.getText())) wifiTv.setText(wl);
+        }
 
-        // 链路层
-        int lv = AgentService.stateLevel();
-        String ch = AgentService.channelText();
-        long ms = com.lcdc.agent.Runtime.lastMs;
-        setVal(0, "WS\u203aECS\u203aSSH\u203aVM", lv == 2);
-        pollTs();
-        String tt = tsText;
-        setVal(1, tt == null ? "Tailscale …" : tt, tt != null && tt.contains("/") && !tt.contains("0/"));
         updateRate();
         pollPing();
     }
@@ -849,45 +853,8 @@ public class GlobeActivity extends Activity {
         return u;
     }
 
-    /** 内网穿透：从 agentd /ts 拉 tailnet 在线设备数，30 秒一次 */
-    private void pollTs() {
-        long now = System.currentTimeMillis();
-        if (tsBusy) return;
-        if (tsAt > 0 && now - tsAt < 30000 && tsText != null) return;
-        String base = httpBase();
-        if (base.isEmpty()) { if (tsText == null) tsText = "Tailscale 未连"; return; }
-        tsAt = now;
-        tsBusy = true;
-        new Thread(new Runnable() {
-            @Override public void run() {
-                try {
-                    java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                            new java.net.URL(base + "/ts").openConnection();
-                    c.setConnectTimeout(2500);
-                    c.setReadTimeout(4500);
-                    java.io.InputStream in = c.getInputStream();
-                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                    byte[] buf = new byte[4096];
-                    int n;
-                    while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-                    in.close();
-                    org.json.JSONObject j = new org.json.JSONObject(
-                            new String(bo.toByteArray(), "UTF-8"));
-                    int t = j.optInt("total", 0), o = j.optInt("online", 0);
-                    tsText = t > 0 ? ("Tailscale " + o + "/" + t) : "Tailscale 未连";
-                } catch (Throwable e) {
-                    if (tsText == null) tsText = "Tailscale --";
-                } finally {
-                    tsBusy = false;
-                }
-            }
-        }).start();
-    }
 
     private long lastRx = 0, lastTx = 0, lastTs = 0;
-    private String tsText = null;
-    private long tsAt = 0;
-    private boolean tsBusy = false;
 
     private void updateRate() {
         TextView v = speedTv;
@@ -931,21 +898,52 @@ public class GlobeActivity extends Activity {
         return String.format("%.0fB/s", bps);
     }
 
-    private void setVal(int i, String text, boolean ok) {
-        TextView v = infoVals[i];
-        if (v == null) return;
-        if (!text.contentEquals(v.getText())) v.setText(text);
-        v.setTextColor(ok ? 0xFF5EE59A : 0xFF5A6472);
-    }
-
     private Caps.Item find(java.util.List<Caps.Item> l, String key) {
         for (Caps.Item it : l) if (key.equals(it.key)) return it;
         return null;
     }
 
-    // ================= 链路详情层：原自检页能力迁入 =================
-    private TextView verTv, speedTv;
+    // ================= 一次性抓帧（红米：无障碍只能截自己前台，跨页只有投影这条路）=================
+    private TextView verTv, speedTv, wifiTv;
     private View statusBar2;
+
+    private void requestShotAuth() {
+        if (ScreenCap.isReady()) {
+            toast("截图已就绪 " + ScreenCap.stateText());
+            return;
+        }
+        try {
+            startActivityForResult(ScreenCap.requestIntent(this), REQ_SHOT);
+        } catch (Throwable e) {
+            toast("发起截图授权失败");
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent it) {
+        super.onNewIntent(it);
+        setIntent(it);
+        if (it != null && it.getBooleanExtra("shot", false)) {
+            ui.postDelayed(new Runnable() {
+                @Override public void run() { requestShotAuth(); }
+            }, 300);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_SHOT) return;
+        if (res == RESULT_OK && data != null) {
+            ScreenCap.start(getApplicationContext(), res, data);
+            ui.removeCallbacks(shotExpire);
+            ui.postDelayed(shotExpire, SHOT_TTL_MS);
+            toast("截图已授权 · 30 分钟内可截");
+        } else {
+            toast("未授权截图");
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -1012,7 +1010,6 @@ public class GlobeActivity extends Activity {
     }
 
     private static final int C_LAN = 0xFF7FD1A8;   // 内网 绿
-    private static final int C_TAIL = 0xFF8FA5F2;  // 尾网 蓝
     private static final int C_WAN = 0xFFF2B96A;   // 公网 橙
     private static final int C_DIM = 0xFF525C6A;
 
@@ -1099,19 +1096,6 @@ public class GlobeActivity extends Activity {
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float phase = 0f;
         private String label = "开始自检";
-        // 声波发射：1.2 秒 = 两遍「哨 + 4bit + 哨」，每段 150ms，边框波纹与之一一对应
-        private static final int SEG_MS = 150;
-        private static final int SEG_COUNT = 8;
-        private boolean emitting;
-        private long emitT0;
-
-        /** 发射态开关：开着就一直散波，握手结束由外部关掉 */
-        void setEmitting(boolean on) {
-            if (on == emitting) return;
-            emitting = on;
-            emitT0 = SystemClock.elapsedRealtime();
-            invalidate();
-        }
 
         PulseButton(Context c) {
             super(c);
@@ -1137,34 +1121,12 @@ public class GlobeActivity extends Activity {
             phase += 0.012f;
             if (phase > 1f) phase -= 1f;
 
-            // 两层外扩光环（常态呼吸；发射时让位给声波）
-            if (!emitting) {
-                for (int k = 0; k < 2; k++) {
-                    float p = (phase + k * 0.5f) % 1f;
-                    ring.setColor(Color.argb((int) (70 * (1 - p)), 110, 145, 255));
-                    ring.setStrokeWidth(2f);
-                    c.drawCircle(cx, cy, r + 14f + p * 30f, ring);
-                }
-            } else {
-                long t = SystemClock.elapsedRealtime() - emitT0;
-                {
-                    int cur = (int) (t / SEG_MS);
-                    for (int i = Math.max(0, cur - 3); i <= cur; i++) {
-                        float age = (t - i * (float) SEG_MS) / SEG_MS;
-                        if (age < 0f || age > 1f) continue;
-                        boolean guard = (i == 0 || i == 5);   // 起始/结束哨声更亮
-                        int a = (int) ((guard ? 240 : 185) * Math.pow(1 - age, 0.6));
-                        ring.setColor(Color.argb(a, guard ? 200 : 160, guard ? 230 : 205, 255));
-                        ring.setStrokeWidth(guard ? 5.5f : 3.5f);
-                        c.drawCircle(cx, cy, r + 10f + age * 120f, ring);
-                    }
-                }
-            }
-
-            if (emitting) {
-                ring.setColor(Color.argb(120, 190, 225, 255));
-                ring.setStrokeWidth(3f);
-                c.drawCircle(cx, cy, r + 4f, ring);
+            // 两层外扩光环（常态呼吸）
+            for (int k = 0; k < 2; k++) {
+                float p = (phase + k * 0.5f) % 1f;
+                ring.setColor(Color.argb((int) (70 * (1 - p)), 110, 145, 255));
+                ring.setStrokeWidth(2f);
+                c.drawCircle(cx, cy, r + 14f + p * 30f, ring);
             }
 
             // 主球体

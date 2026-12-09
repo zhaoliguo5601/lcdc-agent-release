@@ -25,7 +25,7 @@ public class CmdRouter {
             "ping", "ui.dump", "ui.tap", "ui.tapText", "ui.swipe", "ui.back",
             "ui.recents", "ui.hold", "ui.swipeHold",
             "app.launch", "app.current", "input.text", "screen.info",
-            "screen.capture", "screen.capinfo",
+            "screen.capture", "screen.capinfo", "screen.auth",
             "screen.stream", "screen.batch", "screen.wake",
             "app.version", "app.update", "peer.list", "peer.install", "peer.installLocal", "hw.pwd",
             "audio.say", "audio.stop", "audio.state", "audio.record", "audio.play",
@@ -266,9 +266,24 @@ public class CmdRouter {
             case "screen.capinfo": {
                 JSONObject o = new JSONObject();
                 o.put("cap", ScreenCap.isReady());
+                o.put("err", ScreenCap.lastErr);
                 int[] sz = ScreenCap.size();
                 o.put("w", sz[0]);
                 o.put("h", sz[1]);
+                return o;
+            }
+            case "screen.auth": {
+                Context c = AgentService.ctx();
+                if (c == null) throw new Exception("no ctx");
+                JSONObject o = new JSONObject();
+                o.put("cap", ScreenCap.isReady());
+                if (!ScreenCap.isReady()) {
+                    Intent i = new Intent(c, GlobeActivity.class);
+                    i.putExtra("shot", true);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    c.startActivity(i);
+                    o.put("launched", true);
+                }
                 return o;
             }
             case "screen.wake": {

@@ -1,3 +1,39 @@
+## 2.6.124 (137) — 2026-12-09
+
+**红米补一次性抓帧 + 版面字号放大 + 链路层残留清零**
+
+红米（Android 16 / SDK36）的无障碍截屏只能在数据中前台时用，切到守护页就返回空；跨应用看屏只剩 MediaProjection 一条路。补最小实现：不做常驻投影，点一次授权、30 分钟有效、到点自动释放。
+
+**抓帧**
+
+- `GlobeActivity` 新增 `REQ_SHOT` / `shotExpire`（TTL 30 分钟）、`requestShotAuth()`、`onActivityResult`、`onNewIntent("shot")`
+- 入口两处：权限排「截图 ✓/○」可点；标题长按（隐藏，零视觉成本）
+- `CmdRouter` 新增 `screen.auth`：远程拉起守护页并触发授权请求（人只需点「共享整个屏幕」）
+- 修真 bug：`ScreenCap.start` 原来用 Application Context 调 `ctx.getDisplay()`，Android 14+ 抛 `UnsupportedOperationException`（Tried to obtain display from a Context not associated with one），取屏尺寸改走 `DisplayManager.getDisplay(DEFAULT_DISPLAY)`
+- `ScreenCap.lastErr` + `screen.capinfo.err`：授权失败能看到具体原因，不再只有 cap=false
+
+**版面向左收紧、字号+1**
+
+- 副标题去掉 Wi-Fi 段（原来被 IP 区压住截断成「25082RNC1C · Wi…」），只剩「数据中心安装器 · 测试台 · 机型」
+- Wi-Fi 挪到版本行：`v版本  Wi-Fi 5G  ↑↓吞吐`
+- 字号：副标题 9→10.5，版本号 10.5→12，Wi-Fi 12，吞吐量 10→12，六项权限 9.5→11，列距重排（sx 0/82/152/200dp、cx 0/84dp）
+- 标题 22sp 与右上 IP 栏不动
+
+**再清一层残留（链路层最后几处）**
+
+- 删 `pollTs()`（从 agentd /ts 拉 Tailscale 数量）与 `tsText/tsAt/tsBusy`
+- 删 `setVal()` 空壳与 `infoVals[8]`
+- 删诊断文本里的「尾网」行、`C_TAIL` 尾网色常量
+- 删 `showAddrDialog()`（底部「地址」键早已删除，方法成孤儿）
+- 删 `PulseButton` 声波发射残留（`emitting/emitT0/SEG_MS/SEG_COUNT/setEmitting` 与两段波纹绘制）
+
+**验证**
+
+- 红米 2.6.124(137) 真机：cap=true、720×1600、单帧 117KB/33ms，`截图 ✓`
+- 截图键与「网络自切」同排（第二行），不再占底栏；底栏回到三件套
+
+---
+
 ## 2.6.117 (130) — 2026-12-09
 
 **定位收窄成三件事：帮数据中心装包、自检、诊断**
