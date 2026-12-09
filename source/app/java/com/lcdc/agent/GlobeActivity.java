@@ -1027,7 +1027,10 @@ public class GlobeActivity extends Activity {
         try {
             for (java.util.Map.Entry<String, String> e : Peer.PEERS.entrySet()) {
                 String h = e.getValue();
-                if (h != null && !h.equals(lan)) { peer = h; break; }
+                if (h == null) continue;
+                // h 是「ip:port」，要和本机 IP 比 host，别拿整串比（否则自己永远算对端）
+                String host = h.contains(":") ? h.substring(0, h.indexOf(':')) : h;
+                if (!host.isEmpty() && !host.equals(lan)) { peer = h; break; }
             }
         } catch (Throwable ignored) {
         }

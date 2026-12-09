@@ -71,7 +71,7 @@ public class Peer {
     /** 网络切回后重跑发现（注册不动，只重启 discovery） */
     public static void refresh(Context c) {
         try {
-            if (nsd == null) { started = false; start(c, devName, selfPort); return; }
+            if (nsd == null) { startListen(c); return; }
             if (disc != null) {
                 try { nsd.stopServiceDiscovery(disc); } catch (Exception ignored) { }
                 disc = null;
@@ -80,6 +80,24 @@ public class Peer {
             Log.i(TAG, "discovery refreshed");
         } catch (Throwable e) {
             Log.w(TAG, "refresh fail " + e);
+        }
+    }
+
+    /**
+     * 只听不说：守护只做 mDNS 发现，绝不注册自己的服务名。
+     * 原来 refresh() 会顺手 start() 注册 lcdc-redmi，守护和红米数据中心撞名，
+     * 同网里就出现「两台红米」，自检还报「自指·假对端」。局域网广播归数据中心。
+     */
+    public static void startListen(Context c) {
+        if (nsd != null && disc != null) return;
+        started = true;
+        lockMulticast(c);
+        try {
+            nsd = (NsdManager) c.getSystemService(Context.NSD_SERVICE);
+            if (nsd == null) return;
+            discover();
+        } catch (Throwable e) {
+            Log.w(TAG, "startListen fail " + e);
         }
     }
 
