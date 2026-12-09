@@ -36,13 +36,19 @@ public class AgentService extends Service {
     private volatile boolean kicked = false;
 
     static String devName() {
-        // 允许用配置覆盖：第三台设备装进来时不能冒充 redmi
+        /* 身份必须先由机型派生，配置只做兜底：
+           平板上若残留 dev=redmi（搬运/恢复备份常见），会在同网里冒充红米，
+           红米那边就会看到"两个红米"，自检还会报「自指·假对端」。 */
+        String m = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL.toUpperCase();
+        if (m.contains("MRX")) return "tablet";
+        if (m.contains("RNC") || m.startsWith("2508")) return "redmi";
+        if (m.contains("CTR-AL")) return "hand";
         Context c = sCtx;
         if (c != null) {
             String v = c.getSharedPreferences("lcdc", Context.MODE_PRIVATE).getString("dev", "");
             if (v != null && !v.trim().isEmpty()) return v.trim();
         }
-        return "MRX-AL09".equalsIgnoreCase(android.os.Build.MODEL) ? "tablet" : "redmi";
+        return "dev";
     }
 
     /** WiFi 一连上就立刻重连（不用等退避到 10s） */
@@ -202,9 +208,9 @@ public class AgentService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        com.lcdc.agent.Probe.start(this);   // 守护常驻起来就把探活闹钟排好
         sSelf = this;
         sCtx = getApplicationContext();
-        Sonic.attach(this);
         android.app.Notification n0 = buildNotif("正在连接…");
         if (Build.VERSION.SDK_INT >= 29) {
             int type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -235,11 +241,12 @@ public class AgentService extends Service {
         // 被动监听模式：云端经隧道进来直接发命令（端口固定，比出站 WS 更稳）
         String tok = getSharedPreferences("lcdc", MODE_PRIVATE).getString("token", MainActivity.DEFAULT_TOKEN);
         TcpServer.start(this, tok);
-        Peer.start(this, devName(), 8899);
+        // 通道/能力已移交「立橙数据中心」：守护只留探活+救援，避免抢同一个蓝牙 SPP UUID / 8899 端口
+        // Peer.start(this, devName(), 8899);
         watchNetwork();
         startAccGuard();
-        NetGuard.start(this);
-        BtBridge.start(this);
+        // NetGuard.start(this);   // 网络自切归数据中心
+        // BtBridge.start(this);   // 蓝牙握手归数据中心（守护抢着监听会让新端连得上没回包）
         Watchdog.start(this);
         worker = new Thread(this::loop, "agent-loop");
         worker.start();
@@ -343,13 +350,13 @@ public class AgentService extends Service {
 
     private Notification buildNotif(String s) {
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel c = new NotificationChannel(CH, "立橙执行端", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel c = new NotificationChannel(CH, "立橙守护", NotificationManager.IMPORTANCE_LOW);
             c.setShowBadge(false);
             ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).createNotificationChannel(c);
         }
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
-        return b.setContentTitle("立橙执行端").setContentText(s)
+        return b.setContentTitle("立橙守护").setContentText(s)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setOngoing(true).build();
     }

@@ -10,6 +10,7 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context ctx, Intent intent) {
         if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             AgentService.start(ctx);
+            com.lcdc.agent.Probe.start(ctx);   // 开机就排上探活闹钟（只探数据中心）
         }
     }
 }

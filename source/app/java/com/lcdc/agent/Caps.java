@@ -32,28 +32,23 @@ public class Caps {
     public static List<Item> all(Context c) {
         List<Item> out = new ArrayList<Item>();
         boolean acc = AgentAccessibility.get() != null && AccGuard.isSelfEnabled(c);
-        boolean cap = ScreenCap.isReady();
         boolean notif = notifOk(c);
         boolean batt = battOk(c);
-        boolean bt = BtBridge.connected();
-        boolean same = !Peer.PEERS.isEmpty();
+        /* 同网识别已整体移交「立橙数据中心」（本机 mDNS 归它持有，守护端 Peer 已停用）。
+           这里不再自评：两个 APP 都报同一项，必然有一边是假的。 */
         boolean accAuto = accAutoOk(c);
         boolean netAuto = netAutoOk(c);
 
         out.add(new Item("acc", "无障碍", acc, "去系统设置开启"));
-        out.add(new Item("capture", "截图", cap, "点「截图授权」弹一次确认"));
         out.add(new Item("notif", "通知", notif, "允许通知，服务才不被冻"));
         out.add(new Item("battery", "电池", batt, "电池优化选「不限制」"));
-        out.add(new Item("bt", "蓝牙互联", bt, "点这行进蓝牙设置，配对一次即可"));
-        out.add(new Item("sameNet", "同网识别", same, "与对端连同一个 WiFi"));
         out.add(new Item("accAuto", "无障自启", accAuto, "授 WRITE_SECURE_SETTINGS"));
         out.add(new Item("netAuto", "网络自切", netAuto, "配候选 WiFi 名单"));
         return out;
     }
 
     /** 主界面用：一行一项，✓ / ✗ 单色，不加花 */
-    public static String line(Context c) {
-        StringBuilder sb = new StringBuilder();
+    public static String line(Context c) {        StringBuilder sb = new StringBuilder();
         for (Item it : all(c)) {
             if (sb.length() > 0) sb.append("   ");
             sb.append(it.label).append(it.ok ? " ✓" : " ✗");

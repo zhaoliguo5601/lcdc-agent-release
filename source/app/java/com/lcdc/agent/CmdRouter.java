@@ -23,14 +23,14 @@ public class CmdRouter {
     private static final String TAG = "LcdcCmd";
     public static final List<String> ALLOWED = Arrays.asList(
             "ping", "ui.dump", "ui.tap", "ui.tapText", "ui.swipe", "ui.back",
-            "ui.recents", "ui.hold", "ui.swipeHold", "ocr.scan", "ocr.state",
+            "ui.recents", "ui.hold", "ui.swipeHold",
             "app.launch", "app.current", "input.text", "screen.info",
             "screen.capture", "screen.capinfo",
-            "app.version", "app.update", "peer.list", "peer.install", "hw.pwd",
+            "screen.stream", "screen.batch", "screen.wake",
+            "app.version", "app.update", "peer.list", "peer.install", "peer.installLocal", "hw.pwd",
             "audio.say", "audio.stop", "audio.state", "audio.record", "audio.play",
             "acc.state", "selfcheck", "caps", "watch.state", "net.state", "bt.state", "bt.enable",
-            "sonic.say", "sonic.listen", "sonic.ping", "sonic.loop", "sonic.state", "sonic.selftest",
-            "wifi.state", "wifi.connect", "wifi.scan", "bt.send");
+                        "wifi.state", "wifi.connect", "wifi.scan", "bt.send");
 
     public static String handle(String raw) {
         long t0 = System.currentTimeMillis();
@@ -83,22 +83,75 @@ public class CmdRouter {
                 if (c == null) { o.put("queued", false); return o; }
                 final String url = p.optString("url", "");
                 final String md5 = p.optString("md5", "");
-                if (!url.isEmpty()) c.getSharedPreferences("lcdc", 0).edit().putString("apkUrl", url).apply();
+                if (!url.isEmpty()) c.getSharedPreferences("lcdc", 0).edit()
+                        .putString("apkUrl", url).putString("apkMd5", md5).apply();
                 final String useUrl = url.isEmpty()
                         ? c.getSharedPreferences("lcdc", 0).getString("apkUrl", "") : url;
                 if (useUrl.isEmpty()) { o.put("queued", false); o.put("err", "没有下发 APK 地址"); return o; }
                 o.put("queued", true);
                 o.put("url", useUrl);
+                final boolean force = p.optBoolean("force", false);
                 new Thread(new Runnable() {
                     @Override public void run() {
                         try {
                             String sz = Updater.download(c, useUrl, md5);
+                            String who = Updater.pkgOf(c, Updater.apkFile(c));
+                            // 装自己会先杀本进程，手一起死，物理上装不成；默认拒绝，除非明确 force
+                            if (!force && who.startsWith(c.getPackageName() + " ")) {
+                                Runtime.record("app.update", false, 0, sz + " 拒装自己 " + who);
+                                return;
+                            }
                             String st = Updater.install(c);
-                            Runtime.record("app.update", true, 0, sz + " " + st);
-                            Log.i("LcdcCmd", "update " + sz + " " + st);
+                            Runtime.record("app.update", true, 0, sz + " " + who + " " + st);
+                            Log.i("LcdcCmd", "update " + sz + " " + who + " " + st);
                         } catch (Throwable e) {
                             Runtime.record("app.update", false, 0, String.valueOf(e.getMessage()));
                             Log.e("LcdcCmd", "update fail", e);
+                        }
+                    }
+                }).start();
+                return o;
+            }
+            case "app.url": {
+                // 只登记"要装谁、在哪下"，不下载不安装。用来修 apkUrl，避免点「安装」下错包。
+                Context c = AgentService.ctx();
+                JSONObject o = new JSONObject();
+                if (c == null) { o.put("ok", false); return o; }
+                String url = p.optString("url", "");
+                if (url.isEmpty()) { o.put("ok", false); o.put("err", "url 为空"); return o; }
+                c.getSharedPreferences("lcdc", 0).edit()
+                        .putString("apkUrl", url)
+                        .putString("apkMd5", p.optString("md5", "")).apply();
+                o.put("ok", true);
+                o.put("apkUrl", url);
+                return o;
+            }
+            case "peer.installLocal": {
+                // 本机下载「别人的」包并拉起安装器；不点按钮，按钮交给对面那台活着的手
+                final Context c = AgentService.ctx();
+                JSONObject o = new JSONObject();
+                if (c == null) { o.put("queued", false); return o; }
+                final String useUrl = p.optString("url", "");
+                final String md5 = p.optString("md5", "");
+                if (useUrl.isEmpty()) { o.put("queued", false); o.put("err", "缺 url"); return o; }
+                final java.io.File f = new java.io.File(c.getFilesDir(), "peer-dc.apk");
+                o.put("queued", true);
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            String sz = Updater.downloadTo(useUrl, md5, f);
+                            String who = Updater.pkgOf(c, f);
+                            // 只允许装数据中心，防止被换成自己的包而自杀
+                            if (!who.startsWith("com.licheng.datacenter ")) {
+                                Runtime.record("peer.installLocal", false, 0, "非数据中心包 " + who);
+                                return;
+                            }
+                            String st = Updater.installApk(c, f);
+                            Runtime.record("peer.installLocal", true, 0, sz + " " + who + " " + st);
+                            Log.i("LcdcCmd", "installLocal " + sz + " " + who + " " + st);
+                        } catch (Throwable e) {
+                            Runtime.record("peer.installLocal", false, 0, String.valueOf(e.getMessage()));
+                            Log.e("LcdcCmd", "installLocal fail", e);
                         }
                     }
                 }).start();
@@ -152,7 +205,7 @@ public class CmdRouter {
                 if (c.checkSelfPermission("android.permission.RECORD_AUDIO")
                         != PackageManager.PERMISSION_GRANTED) {
                     try {
-                        Intent it = new Intent(c, MainActivity.class);
+                        Intent it = new Intent(c, GlobeActivity.class);
                         it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         c.startActivity(it);
                     } catch (Throwable ignored) { }
@@ -216,6 +269,56 @@ public class CmdRouter {
                 int[] sz = ScreenCap.size();
                 o.put("w", sz[0]);
                 o.put("h", sz[1]);
+                return o;
+            }
+            case "screen.wake": {
+                JSONObject o = new JSONObject();
+                o.put("woken", ScreenCap.wake());
+                o.put("cap", ScreenCap.isReady());
+                return o;
+            }
+            case "screen.stream": {
+                boolean on = p.optInt("on", 0) == 1;
+                JSONObject o = new JSONObject();
+                if (on) {
+                    boolean ok = ScreenCap.streamOn(p.optInt("maxw", 720), p.optInt("q", 55),
+                            p.optInt("fps", 6), p.optInt("keep", 3));
+                    o.put("on", ok);
+                } else {
+                    ScreenCap.streamOff();
+                    o.put("on", false);
+                }
+                o.put("cap", ScreenCap.isReady());
+                o.put("streaming", ScreenCap.isStreaming());
+                String[] st = ScreenCap.stats();
+                o.put("buffered", Integer.parseInt(st[0]));
+                o.put("total", Long.parseLong(st[1]));
+                o.put("dropped", Long.parseLong(st[2]));
+                return o;
+            }
+            case "screen.batch": {
+                int n = Math.max(1, Math.min(6, p.optInt("n", 3)));
+                JSONArray arr = new JSONArray();
+                java.util.List<ScreenCap.Frame> fs = ScreenCap.batch(n);
+                long base = fs.isEmpty() ? 0 : fs.get(0).ts;
+                for (ScreenCap.Frame f : fs) {
+                    JSONObject fo = new JSONObject();
+                    fo.put("seq", f.seq);
+                    fo.put("ts_ms", f.ts - base);
+                    fo.put("bytes", f.jpg.length);
+                    fo.put("w", f.w);
+                    fo.put("h", f.h);
+                    if ("none".equals(p.optString("fmt", "b64")))
+                        fo.put("b64", "");
+                    else
+                        fo.put("b64", android.util.Base64.encodeToString(f.jpg, android.util.Base64.NO_WRAP));
+                    arr.put(fo);
+                }
+                JSONObject o = new JSONObject();
+                o.put("n", fs.size());
+                o.put("frames", arr);
+                o.put("streaming", ScreenCap.isStreaming());
+                o.put("age_ms", ScreenCap.lastAgeMs());
                 return o;
             }
             case "screen.capture": {
@@ -290,37 +393,6 @@ public class CmdRouter {
                 if (!ok) throw new IllegalStateException("gesture rejected");
                 return true;
             }
-            case "ocr.state": {
-                JSONObject o = new JSONObject();
-                // 冷启动后没跑过 scan 时只读状态会得到 "fail "（假阴性），这里顺手预热一次
-                Context c0 = AgentService.ctx();
-                if (c0 != null && !Ocr.state().startsWith("ready")) {
-                    long t0 = System.currentTimeMillis();
-                    Ocr.init(c0);
-                    o.put("warm_ms", System.currentTimeMillis() - t0);
-                }
-                o.put("ocr", Ocr.state());
-                return o;
-            }
-            case "ocr.scan": {
-                Context c = AgentService.ctx();
-                if (c == null) throw new Exception("no ctx");
-                long t0 = System.currentTimeMillis();
-                if (!Ocr.init(c)) throw new Exception("ocr init fail: " + Ocr.state());
-                int maxw = p.optInt("maxw", 2560);
-                byte[] jpg = ScreenCap.capture(maxw, p.optInt("q", 85));
-                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
-                if (bmp == null) throw new Exception("decode fail");
-                JSONArray blocks = Ocr.scan(bmp, p.optInt("max", 200),
-                        (float) p.optDouble("minScore", 0.6));
-                JSONObject o = new JSONObject();
-                o.put("w", bmp.getWidth());
-                o.put("h", bmp.getHeight());
-                o.put("blocks", blocks);
-                o.put("ms", System.currentTimeMillis() - t0);
-                bmp.recycle();
-                return o;
-            }
             case "app.launch": {
                 if (acc == null) throw new IllegalStateException("accessibility not ready");
                 boolean ok = acc.launch(p.getString("pkg"));
@@ -338,8 +410,6 @@ public class CmdRouter {
                 return true;
             }
             case "selfcheck": {
-                // 云端让它自检时，本地 LED 也跟着亮一遍，屏幕上看得到
-                try { MainActivity.pokeSelfCheck(); } catch (Throwable ignored) { }
                 return SelfCheck.run(AgentService.ctx(), p.optBoolean("fix", true));
             }
             case "caps": {
@@ -386,106 +456,6 @@ public class CmdRouter {
                 } catch (Throwable e) {
                     throw new IllegalStateException("开蓝牙失败:" + e);
                 }
-            }
-            case "sonic.say": {
-                final int code = p.optInt("code", Sonic.SAY_HERE);
-                final int vol = p.optInt("vol", 90);
-                final int g = p.optInt("group", -1);
-                final int rep = p.optInt("repeat", Sonic.REPEAT);
-                new Thread(new Runnable() {
-                    @Override public void run() { Sonic.sayInGroup(code, vol, g, rep); }
-                }, "sonic-say").start();
-                JSONObject o = new JSONObject();
-                o.put("sent", code & 0x0F);
-                o.put("group", g < 0 ? Sonic.ourGroup() : g);
-                o.put("frames", Math.max(1, rep));
-                return o;
-            }
-            case "sonic.listen": {
-                needMic();
-                int ms = p.optInt("ms", 4000);
-                int g = p.optInt("group", -1);      // -1 对方组，-2 两组都试，0/1 指定
-                long t0 = System.currentTimeMillis();
-                double[] r = Sonic.listen(ms, g);
-                JSONObject o = sonicJson(r);
-                o.put("cost", System.currentTimeMillis() - t0);
-                return o;
-            }
-            case "sonic.ping": {
-                needMic();
-                final int code = p.optInt("code", Sonic.SAY_HERE);
-                final int vol = p.optInt("vol", 90);
-                // say 阻塞到播完（含 3 帧），播完再开麦，免得听见自己
-                Sonic.say(code, vol);
-                double[] r = Sonic.listen(p.optInt("ms", 3200), Sonic.peerGroup());
-                JSONObject o = sonicJson(r);
-                o.put("sent", code & 0x0F);
-                return o;
-            }
-            case "sonic.loop": {
-                needMic();
-                // 轮转握手：对面也在轮转时，总有一轮能撞上。
-                // 每轮发 2 帧（1.7 秒）听 2.2 秒，起始相位随机错开。
-                int rounds = p.optInt("rounds", 3);
-                int code = p.optInt("code", Sonic.SAY_HERE);
-                int vol = p.optInt("vol", 90);
-                long t0 = System.currentTimeMillis();
-                java.util.Random rnd = new java.util.Random();
-                try { Thread.sleep(150 + rnd.nextInt(1200)); } catch (InterruptedException ignored) { }
-                int hit = 0, best = -1, frames = 0, usedRound = 0;
-                for (int i = 1; i <= rounds; i++) {
-                    // 两端若等周期轮转，相位会被锁死、永远错开同一个位置。
-                    // 每轮插一段随机间隔让它漂移，几轮之内必然扫过对齐窗口。
-                    if (i > 1) {
-                        try { Thread.sleep(rnd.nextInt(1300)); } catch (InterruptedException ignored) { }
-                    }
-                    Sonic.sayInGroup(code, vol, Sonic.ourGroup(), 1);
-                    double[] r = Sonic.listen(5500, Sonic.peerGroup());   // 只发 1 帧、听 5.5 秒，窗口远宽于对方发声，相位差再大也能扫到
-                    if (r[0] > 0) {
-                        hit = 1; best = (int) r[1]; frames = (int) r[4]; usedRound = i;
-                        Sonic.markHeard(best);
-                        Sonic.lastHeardFrames = frames;
-                        break;
-                    }
-                }
-                JSONObject o = new JSONObject();
-                o.put("heard", hit > 0);
-                o.put("code", best);
-                o.put("frames", frames);
-                o.put("round", usedRound);
-                o.put("rounds", rounds);
-                o.put("linked", Sonic.linked());
-                o.put("cost", System.currentTimeMillis() - t0);
-                return o;
-            }
-            case "sonic.state": {
-                JSONObject o = new JSONObject();
-                o.put("linked", Sonic.linked());
-                o.put("lastHeardAgoMs", Sonic.agoMs());
-                o.put("lastHeardCode", Sonic.lastHeardCode);
-                o.put("lastHeardFrames", Sonic.lastHeardFrames);
-                o.put("lastSentAgoMs", Sonic.lastSentTs <= 0 ? -1
-                        : (int) (System.currentTimeMillis() - Sonic.lastSentTs));
-                o.put("lastSentCode", Sonic.lastSentCode);
-                o.put("ourGroup", Sonic.ourGroup());
-                o.put("peerGroup", Sonic.peerGroup());
-                o.put("mic", AgentService.ctx().checkSelfPermission("android.permission.RECORD_AUDIO")
-                        == PackageManager.PERMISSION_GRANTED);
-                return o;
-            }
-            case "sonic.selftest": {
-                needMic();
-                long t0 = System.currentTimeMillis();
-                double[] r = Sonic.selftest(p.optInt("code", Sonic.SAY_HERE));
-                JSONObject o = new JSONObject();
-                o.put("ok", r[0] > 0);
-                o.put("code", (int) r[1]);
-                o.put("db", r[2]);
-                o.put("snr", r[3]);
-                o.put("frames", (int) r[4]);
-                o.put("leads", (int) r[5]);
-                o.put("cost", System.currentTimeMillis() - t0);
-                return o;
             }
             case "wifi.state": {
                 return WifiCtl.state(AgentService.ctx());
@@ -539,19 +509,6 @@ public class CmdRouter {
                 != PackageManager.PERMISSION_GRANTED) {
             throw new IllegalStateException("需要录音权限");
         }
-    }
-
-    /** Sonic.listen 的返回打包：{heard, code, db, snr, frames, leads, group} */
-    private static JSONObject sonicJson(double[] r) throws Exception {
-        JSONObject o = new JSONObject();
-        o.put("heard", r.length > 0 && r[0] > 0);
-        o.put("code", r.length > 1 ? (int) r[1] : -1);
-        o.put("db", r.length > 2 ? r[2] : -99);
-        o.put("snr", r.length > 3 ? r[3] : 0);
-        o.put("frames", r.length > 4 ? (int) r[4] : 0);
-        o.put("leads", r.length > 5 ? (int) r[5] : 0);
-        o.put("group", r.length > 6 ? (int) r[6] : -1);
-        return o;
     }
 
     private static byte[] readBytes(File f) throws Exception {

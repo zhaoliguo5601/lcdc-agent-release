@@ -21,7 +21,7 @@ public class InstallResultReceiver extends BroadcastReceiver {
                 Log.w(TAG, "start service fail " + e.getMessage());
             }
             try {
-                Intent i = new Intent(c, MainActivity.class);
+                Intent i = new Intent(c, GlobeActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 c.startActivity(i);
             } catch (Throwable e) {

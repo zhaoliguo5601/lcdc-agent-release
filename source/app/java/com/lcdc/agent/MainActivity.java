@@ -23,6 +23,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -93,6 +94,13 @@ public class MainActivity extends Activity {
     private volatile long tsSyncAt = 0L;
     private long peerAt = 0L;
     private Button btnAcc, btnCap, btnBatt, btnNotif;
+    // 互查显示：谁在查谁，用对方的 APP 图标当"眼睛"
+    private ImageView peerIconSelf, peerIconOther;
+    private TextView peerLine;
+    private volatile String peerText = "互查中…";
+    private volatile int peerAlarm = 0;   // 0 正常 1 有新版
+    private volatile long peerSyncAt = 0L;
+    private volatile boolean peerBusy = false;
     private float d;
     private boolean tallScreen = false;
 
@@ -189,11 +197,11 @@ public class MainActivity extends Activity {
 
         LinearLayout headText = new LinearLayout(this);
         headText.setOrientation(LinearLayout.VERTICAL);
-        TextView big = text("立橙端到端", tallScreen ? 22 : 20, TXT, true);
+        TextView big = text("立橙·守护", tallScreen ? 22 : 20, TXT, true);
         headText.addView(big);
 
         // 第二行：设备信息
-        sub = text("物种进化执行端 · " + Build.MODEL, 9, DIM, false);
+        sub = text("物种进化守护端 · " + Build.MODEL, 9, DIM, false);
         LinearLayout.LayoutParams slp0 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp0.topMargin = dp(1);
@@ -216,6 +224,9 @@ public class MainActivity extends Activity {
         vrlp.topMargin = dp(1);
         headText.addView(verRow, vrlp);
 
+        // 互查行（我图标·查·对方图标）按用户要求撤掉，页面只留版本与链路；
+        // 后台 kickPeerCheck 保留，用来判断谁落后、谁该帮谁装。
+
         // 版本号正下方那条短横线 = 通联状态灯（代替原来的绿点）
         dot = text("●", 1, GREEN, true);
         statusBar = new View(this);
@@ -231,7 +242,7 @@ public class MainActivity extends Activity {
 
         head.addView(headText, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.setContentDescription("立橙端到端，物种进化执行端");
+        head.setContentDescription("立橙端到端，物种进化守护端");
         // head 并入卡片首屏，省下顶部一大块
 
         // ---------- 状态胶囊（唯一的大胶囊，八项都塞这里） ----------
@@ -253,6 +264,7 @@ public class MainActivity extends Activity {
         chipRow1.setOrientation(LinearLayout.HORIZONTAL);
         chipRow2 = new LinearLayout(this);
         chipRow2.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow2.setVisibility(View.GONE);   // 守护只留第一排：无障碍/截图/自启/通知/电池
         LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         crlp.topMargin = dp(8);
@@ -291,6 +303,21 @@ public class MainActivity extends Activity {
                 @Override public void onClick(View v) { openModule(mi); }
             });
             modBox.addView(row, rlp);
+            if ("看门狗".equals(names[i])) {
+                // 互检行：纯文字、无图标，紧随看门狗下方；内容由 kickPeerCheck 落进 peerText
+                LinearLayout pr = new LinearLayout(this);
+                pr.setOrientation(LinearLayout.HORIZONTAL);
+                pr.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
+                prp.topMargin = dp(1);
+                pr.addView(text("互检", 12, DIM, false),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                peerLine = text("互查中…", 12, DIM, false);
+                peerLine.setSingleLine(true);
+                pr.addView(peerLine);
+                modBox.addView(pr, prp);
+            }
         }
 
         selfTest = text("", 11, DIM, false);
@@ -434,7 +461,7 @@ public class MainActivity extends Activity {
         page1.addView(opsRow, opsLp);
 
         Button selfBtn = miniBtn("◎ 自检", true);
-        Button upBtn = miniBtn("安装新版", false);
+        Button upBtn = miniBtn("装数据中心", false);
         Button logBtn = miniBtn("日志", false);
         Button diagBtn = miniBtn("诊断", false);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(56), 1.9f);
@@ -661,7 +688,53 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 每秒刷新 ----------
+    static final String PEER_PKG = "com.licheng.datacenter";
+
+    /** 取 APP 图标；对面没装就给个灰底块，界面不留空 */
+    private android.graphics.drawable.Drawable appIcon(String pkg, boolean self) {
+        try {
+            return getPackageManager().getApplicationIcon(pkg);
+        } catch (Throwable e) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(self ? 0xFF1B2430 : 0xFF2A2F38);
+            g.setCornerRadius(dp(4));
+            return g;
+        }
+    }
+
+    /** 端端查数据中心：问一次版本，结果落进 peerText，界面每秒照读 */
+    private void kickPeerCheck() {
+        if (peerBusy || System.currentTimeMillis() - peerSyncAt < 30000) return;
+        peerBusy = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    int[] v = Updater.dataCenterVersion(MainActivity.this);   // {本地 code, 线上 code}
+                    int alarm = 0;
+                    String t;
+                    if (v[0] <= 0) t = "数据中心未装";
+                    else if (v[1] <= 0) t = "数据中心 " + v[0];
+                    else if (v[1] > v[0]) { t = "数据中心 " + v[0] + " 有新版 " + v[1]; alarm = 1; }
+                    else t = "数据中心 " + v[0] + " 最新";
+                    peerText = t;
+                    peerAlarm = alarm;
+                } catch (Throwable e) {
+                    peerText = "互查失败";
+                } finally {
+                    peerBusy = false;
+                    peerSyncAt = System.currentTimeMillis();
+                }
+            }
+        }).start();
+    }
+
     private void refresh() {
+        // 互查横幅：谁在查谁，看图标和这句话就够
+        kickPeerCheck();
+        if (peerLine != null) {
+            if (!peerText.equals(peerLine.getText().toString())) peerLine.setText(peerText);
+            peerLine.setTextColor(peerAlarm == 1 ? ORANGE : DIM);
+        }
         AgentAccessibility acc = AgentAccessibility.get();
         boolean accOn = acc != null && acc.isEnabledOnSystem();
 
@@ -689,7 +762,7 @@ public class MainActivity extends Activity {
         title.setTextColor(color);
         chanLine.setText(AgentService.channelText().replace("长连接", "").replace("·", "·"));
 
-        sub.setText("物种进化执行端 · " + Build.MODEL);
+        sub.setText("物种进化守护端 · " + Build.MODEL);
         if (verTv != null) verTv.setText("v" + Updater.version(this));
         if (statusBar != null && verTv != null) {
             ViewGroup.LayoutParams blpNow = statusBar.getLayoutParams();
@@ -936,9 +1009,44 @@ public class MainActivity extends Activity {
         toast("诊断已复制");
     }
 
+    private volatile boolean updating = false;
+
+    /** 装/升级数据中心：先对一次版本，别装完了又下一遍 */
     private void installNow() {
         final String url = getSharedPreferences("lcdc", MODE_PRIVATE).getString("apkUrl", "");
         if (url.isEmpty()) { toast("还没有下发 APK 地址，等云端推一次"); return; }
+        if (updating) { toast("正在下载中，稍等"); return; }
+        selfTest.setVisibility(View.VISIBLE);
+        selfTest.setTextColor(DIM);
+        selfTest.setText("检查数据中心版本…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final int[] v = Updater.dataCenterVersion(MainActivity.this);
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (v[1] > 0 && v[0] > 0 && v[1] <= v[0]) {
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("已是最新")
+                                    .setMessage("数据中心已是 " + v[0] + "，线上也是 " + v[1] + "。\n还要按原地址再下一遍吗？")
+                                    .setPositiveButton("仍然下载", new android.content.DialogInterface.OnClickListener() {
+                                        @Override public void onClick(android.content.DialogInterface d, int w) { doInstall(url); }
+                                    })
+                                    .setNegativeButton("取消", new android.content.DialogInterface.OnClickListener() {
+                                        @Override public void onClick(android.content.DialogInterface d, int w) { selfTest.setVisibility(View.GONE); }
+                                    })
+                                    .show();
+                        } else {
+                            doInstall(url);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void doInstall(final String url) {
+        if (updating) return;
+        updating = true;
         final String md5 = getSharedPreferences("lcdc", MODE_PRIVATE).getString("apkMd5", "");
         selfTest.setVisibility(View.VISIBLE);
         selfTest.setTextColor(DIM);
@@ -952,6 +1060,8 @@ public class MainActivity extends Activity {
                     sb.append("\n").append(Updater.install(MainActivity.this));
                 } catch (Throwable e) {
                     sb.append("失败：").append(e.getMessage());
+                } finally {
+                    updating = false;
                 }
                 final String out = sb.toString();
                 ui.post(new Runnable() {
@@ -964,8 +1074,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void clip(String s) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+    private void clip(String s) {        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("lcdc", s));
     }
 
@@ -1049,11 +1158,8 @@ public class MainActivity extends Activity {
         addTextChip(chipRow1, 6);
         addNotifBattCell();
 
-        // 第二行
-        addBtCell();
-        addWifiCell();
-        addTextChip(chipRow2, 7);
-        addTextChip(chipRow2, 8);
+        // 第二行：蓝牙握手/同网识别/网络自切/声波互联已整体移交「立橙数据中心」，守护不再保留入口
+        // addBtCell(); addWifiCell(); addTextChip(chipRow2, 7); addTextChip(chipRow2, 8);
     }
 
     private LinearLayout.LayoutParams cellLp() {

@@ -78,7 +78,7 @@ public class GlobeActivity extends Activity {
         headBox.setOrientation(LinearLayout.VERTICAL);
 
         TextView bigTitle = new TextView(this);
-        bigTitle.setText("立橙端到端");
+        bigTitle.setText("立橙·守护·测试");
         bigTitle.setTextColor(0xFFF2F5FA);
         bigTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         bigTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -86,7 +86,7 @@ public class GlobeActivity extends Activity {
         headBox.addView(bigTitle);
 
         TextView subLine = new TextView(this);
-        subLine.setText("物种进化执行端 · " + Build.MODEL + " · " + wifiLabel());
+        subLine.setText("数据中心安装器 · 测试台 · " + Build.MODEL + " · " + wifiLabel());
         subLine.setTextColor(0xFF7A8494);
         subLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         subLine.setSingleLine(true);
@@ -151,11 +151,9 @@ public class GlobeActivity extends Activity {
         LinearLayout ipBox = new LinearLayout(this);
         ipBox.setOrientation(LinearLayout.VERTICAL);
         ipSelf = tinyIp();
-        ipMid = tinyIp();
         ipPub = tinyIp();
         ipPeer = tinyIp();
         ipBox.addView(ipRow("本机", ipSelf));
-        ipBox.addView(ipRow("尾网", ipMid));
         ipBox.addView(ipRow("公网", ipPub));
         ipBox.addView(ipRow("对端", ipPeer));
         // 左边界钉死：前缀始终对齐状态栏 VPN 胶囊左缘，值向右延展
@@ -257,7 +255,6 @@ public class GlobeActivity extends Activity {
                     panel.setVisibility(View.VISIBLE);
                     panel.setAlpha(0f);
                     panel.animate().alpha(1f).setDuration(380).start();
-                    doHandshake();
                     runCheck(false);
                 } else {
                     panel.animate().alpha(1f).setDuration(200).start();
@@ -461,92 +458,13 @@ public class GlobeActivity extends Activity {
         }
     }
 
-    private static final int REQ_MIC = 0x0C0B;
-
-    /** 声波握手：发「我在这」→ 听 3 秒 → 听到就回一声「收到」，互联点亮 */
-    private void doHandshake() {
-        if (checkSelfPermission("android.permission.RECORD_AUDIO")
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, REQ_MIC);
-            toast("声波握手需要麦克风权限");
-            return;
-        }
-        pulse.setEmitting(true);
-        new Thread(new Runnable() {
-            @Override public void run() {
-                boolean heard = false;
-                int code = -1;
-                try {
-                    Sonic.say(Sonic.SAY_HERE, 90);
-                    double[] r = Sonic.listen(3200, Sonic.peerGroup());
-                    heard = r[0] > 0;
-                    code = (int) r[1];
-                    if (heard) {
-                        Sonic.markHeard(code);
-                        Sonic.lastHeardFrames = (int) r[4];
-                        Sonic.say(Sonic.SAY_ACK, 90);
-                    }
-                } catch (Throwable ignored) {
-                } finally {
-                    final boolean h = heard;
-                    final int cd = code;
-                    ui.post(new Runnable() {
-                        @Override public void run() {
-                            pulse.setEmitting(false);
-                            refreshInfo();
-                            toast(h ? "声波互联已建立" + (cd >= 0 ? " · 信号 " + cd : "")
-                                    : "已发声，没收到回应");
-                        }
-                    });
-                }
-            }
-        }).start();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
-        super.onRequestPermissionsResult(req, perms, res);
-        if (req == REQ_MIC) {
-            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                toast("麦克风已授权，再点一下大圆握手");
-            } else {
-                toast("没授权麦克风，声波握手用不了");
-            }
-        }
-    }
-
-    private static final int REQ_CAP = 0x0C0A;
-
-    private void askCapture() {
-        if (ScreenCap.isReady()) {
-            int[] sz = ScreenCap.size();
-            toast("截图已授权 " + sz[0] + "\u00d7" + sz[1]);
-            return;
-        }
-        toast("请在弹窗里点「立即开始」");
-        ScreenCap.launchRequest(this, REQ_CAP);
-    }
-
-    @Override
-    protected void onActivityResult(int req, int code, android.content.Intent data) {
-        super.onActivityResult(req, code, data);
-        if (req == REQ_CAP) {
-            if (code == RESULT_OK && data != null) {
-                ScreenCap.start(this, code, data);
-                toast("截图已授权");
-            } else {
-                toast("已取消授权");
-            }
-            refreshInfo();
-        }
-    }
 
     // ================= 底部操作行：透明细字，不挡地球 =================
     private void buildOps(FrameLayout root) {
         LinearLayout ops = new LinearLayout(this);
         ops.setOrientation(LinearLayout.HORIZONTAL);
         ops.setGravity(Gravity.CENTER_VERTICAL);
-        String[] names = {"安装", "日志", "诊断", "地址"};
+        String[] names = {"装数据中心", "日志", "诊断"};
         for (int i = 0; i < names.length; i++) {
             TextView tv = new TextView(this);
             tv.setText(names[i]);
@@ -569,17 +487,27 @@ public class GlobeActivity extends Activity {
     }
 
     /** 体检：断链先重连、2.6 秒后自检；已通就直接自检，不乱断线 */
-    private void checkup() {
-        boolean linked = AgentService.stateText().contains("已连接");
-        if (linked) {
-            runCheck(false);
-        } else {
-            toast("正在重连…");
-            AgentService.restart(this);
-            ui.postDelayed(new Runnable() {
-                @Override public void run() { runCheck(true); }
-            }, 3200);
-        }
+
+    /** 真正开下的那一步（版本已比对过） */
+    private void doInstall(final String url, final String md5) {
+        toast("下载中…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Updater.download(GlobeActivity.this, url, md5);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            toast("下载完成，正在安装");
+                            Updater.install(GlobeActivity.this);
+                        }
+                    });
+                } catch (Throwable e) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { toast("下载失败，稍后再试"); }
+                    });
+                }
+            }
+        }).start();
     }
 
     private void runCheck(boolean reconnected) {
@@ -600,22 +528,19 @@ public class GlobeActivity extends Activity {
                 final String url = getSharedPreferences("lcdc", MODE_PRIVATE).getString("apkUrl", "");
                 final String md5 = getSharedPreferences("lcdc", MODE_PRIVATE).getString("apkMd5", "");
                 if (url == null || url.isEmpty()) { toast("还没有下发新版本，等云端推一次"); break; }
-                toast("下载中…");
+                toast("检查数据中心版本…");
                 new Thread(new Runnable() {
                     @Override public void run() {
-                        try {
-                            Updater.download(GlobeActivity.this, url, md5);
-                            runOnUiThread(new Runnable() {
-                                @Override public void run() {
-                                    toast("下载完成，正在安装");
-                                    Updater.install(GlobeActivity.this);
+                        final int[] v = Updater.dataCenterVersion(GlobeActivity.this);
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (v[1] > 0 && v[0] > 0 && v[1] <= v[0]) {
+                                    toast("数据中心已是最新 " + v[0] + "，不用重装");
+                                    return;
                                 }
-                            });
-                        } catch (Throwable e) {
-                            runOnUiThread(new Runnable() {
-                                @Override public void run() { toast("下载失败，稍后再试"); }
-                            });
-                        }
+                                doInstall(url, md5);
+                            }
+                        });
                     }
                 }).start();
                 break;
@@ -692,7 +617,6 @@ public class GlobeActivity extends Activity {
         sb.append("通道：").append(AgentService.channelText()).append('\n');
         sb.append("统计：").append(com.lcdc.agent.Runtime.brief("")).append('\n');
         try {
-            sb.append("截图：").append(ScreenCap.stateText()).append('\n');
             sb.append("看门狗：").append(Watchdog.healthy() ? "正常" : "待修").append('\n');
             sb.append("网络：").append(NetGuard.stateText()).append('\n');
             sb.append("尾网：").append(tsText).append('\n');
@@ -705,15 +629,15 @@ public class GlobeActivity extends Activity {
     }
 
     // ================= 顶部信息卡：系统层 / 通信层 / 链路层 =================
-    private TextView ipMid, ipPub;
+    private TextView ipPub;
     private TextView[] sysTv, comTv;
     private final TextView[] infoVals = new TextView[8];
 
     private TextView tinyIp() {
         TextView t = new TextView(this);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.6f);
         t.setSingleLine(true);
-        t.setGravity(Gravity.END);
+        t.setGravity(Gravity.START);
         return t;
     }
 
@@ -722,18 +646,18 @@ public class GlobeActivity extends Activity {
         r.setGravity(Gravity.CENTER_VERTICAL);
         TextView n = new TextView(this);
         n.setText(label);
-        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.6f);
         n.setTextColor(C_DIM);
         n.setSingleLine(true);
-        r.addView(n, new LinearLayout.LayoutParams(dp(26),
+        // 标签等宽成列：四个 IP 的左缘才能对齐成一条竖线
+        r.addView(n, new LinearLayout.LayoutParams(dp(30),
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        // 横屏（平板 2560 宽）右侧空白太大：值改成右对齐，左边抬头、右边 IP，中间留白当呼吸
-        boolean wide = getResources().getConfiguration().screenWidthDp >= 500;
-        val.setGravity(wide ? Gravity.END : Gravity.START);
-        val.setSingleLine(false);
-        val.setMaxLines(2);
-        r.addView(val, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        // 值与标签紧挨着左对齐，不留中间那片大空白
+        val.setGravity(Gravity.START);
+        val.setSingleLine(true);
+        r.addView(val, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         return r;
     }
 
@@ -741,11 +665,11 @@ public class GlobeActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
 
-        // 系统层：4 列定宽（无障碍 | 自启 | 通知 电池 | 截图）
-        final int[] sx = {0, 70, 130, 168, 240};
-        sysTv = new TextView[5];
+        // 系统层：4 列定宽（无障碍 | 自启 | 通知 | 电池）
+        final int[] sx = {0, 70, 130, 168};
+        sysTv = new TextView[4];
         FrameLayout sysRow = new FrameLayout(this);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 4; i++) {
             TextView t = line(9.5f);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -756,11 +680,11 @@ public class GlobeActivity extends Activity {
         bindSysTap();
         card.addView(sysRow, rowLp(0, 0));
 
-        // 通信层：列位 0 / 70 / 130 / 240，与系统层上下对齐
-        final int[] cx = {0, 70, 130, 240};
-        comTv = new TextView[4];
+        // 通信层：只留网络自切（蓝牙握手/同网识别/声波互联属数据中心，守护不再显示）
+        final int[] cx = {0};
+        comTv = new TextView[1];
         FrameLayout comRow = new FrameLayout(this);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 1; i++) {
             TextView t = line(9.5f);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -770,49 +694,7 @@ public class GlobeActivity extends Activity {
         }
         card.addView(comRow, rowLp(6, 0));
 
-        // 链路层：云端链路 / 内网穿透 / 看门狗 / 视觉链路 / 网络守卫
-        LinearLayout r1 = new LinearLayout(this);
-        r1.setGravity(Gravity.CENTER_VERTICAL);
-        r1.addView(name("云端链路", 0, 0xFF6FC3FF), wrapLp());
-        TextView v0 = val(0);
-        v0.setPadding(dp(8), 0, 0, 0);
-        r1.addView(v0, new LinearLayout.LayoutParams(dp(106), LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView nv = name("视觉链路", 0, 0xFFB08CFF);
-        nv.setPadding(dp(16), 0, 0, 0);
-        r1.addView(nv, wrapLp());
-        TextView v4 = val(4);
-        v4.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f);
-        v4.setPadding(dp(5), 0, 0, 0);
-        r1.addView(v4, wrapLp());
-        infoVals[0] = v0;
-        infoVals[4] = v4;
-        card.addView(r1, rowLp(11, 0));
-
-        LinearLayout r2 = new LinearLayout(this);
-        r2.setGravity(Gravity.CENTER_VERTICAL);
-        r2.addView(name("内网穿透", 0, 0xFFE58AB0), wrapLp());
-        TextView v1 = val(1);
-        v1.setPadding(dp(8), 0, 0, 0);
-        r2.addView(v1, new LinearLayout.LayoutParams(dp(106), LinearLayout.LayoutParams.WRAP_CONTENT));
-        infoVals[1] = v1;
-        TextView nw = name("看门狗", 0, 0xFFFFC46B);
-        nw.setPadding(dp(16), 0, 0, 0);
-        r2.addView(nw, wrapLp());
-        TextView v2 = val(2);
-        v2.setPadding(dp(5), 0, 0, 0);
-        r2.addView(v2, wrapLp());
-        infoVals[2] = v2;
-        card.addView(r2, rowLp(8, 0));
-
-        LinearLayout r3 = new LinearLayout(this);
-        r3.setGravity(Gravity.CENTER_VERTICAL);
-        r3.addView(name("网络守卫", 0, 0xFF7FD7D7), wrapLp());
-        TextView v3 = val(3);
-        v3.setPadding(dp(8), 0, 0, 0);
-        r3.addView(v3, wrapLp());
-        infoVals[3] = v3;
-        card.addView(r3, rowLp(8, 0));
-
+        // 链路文字行整组撤掉：这条链在数据中心端到端里看，守护页只留身份+权限+人机数
 
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -823,10 +705,6 @@ public class GlobeActivity extends Activity {
         root.addView(card, clp);
     }
 
-    private LinearLayout.LayoutParams wrapLp() {
-        return new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    }
 
     private LinearLayout.LayoutParams rowLp(int top, int bottom) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -855,35 +733,8 @@ public class GlobeActivity extends Activity {
         return t;
     }
 
-    private TextView val(int idx) {
-        TextView t = new TextView(this);
-        t.setText("--");
-        t.setTextColor(0xFF8B94A3);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        t.setSingleLine(true);
-        return t;
-    }
 
     /** 云端链路 + 视觉链路同一行 */
-    private LinearLayout kvRow(String n1, int i1, String n2, int i2) {
-        LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.addView(name(n1, 0.2f), new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 0.20f));
-        TextView v = val(i1);
-        r.addView(v, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 0.46f));
-        infoVals[i1] = v;
-        r.addView(name(n2, 0.16f), new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 0.17f));
-        TextView v2 = val(i2);
-        v2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f);
-        v2.setGravity(Gravity.END);
-        r.addView(v2, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 0.17f));
-        infoVals[i2] = v2;
-        return r;
-    }
 
     /** 系统层每格都能点：直接跳到对应系统设置页 */
     private void bindSysTap() {
@@ -903,7 +754,6 @@ public class GlobeActivity extends Activity {
                         android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception e) { openAppDetail(); }
         });
-        sysTv[4].setOnClickListener(v -> askCapture());
     }
 
     private void openSys(String action) {
@@ -924,38 +774,20 @@ public class GlobeActivity extends Activity {
         if (sysTv == null) return;
         java.util.List<Caps.Item> caps = Caps.all(this);
 
-        String[] sysKeys = {"acc", "accAuto", "notif", "battery", "capture"};
-        String[] sysNames = {"\u65e0\u969c\u788d", "\u81ea\u542f", "\u901a\u77e5", "\u7535\u6c60", "\u622a\u56fe"};
+        String[] sysKeys = {"acc", "accAuto", "notif", "battery"};
+        String[] sysNames = {"\u65e0\u969c\u788d", "\u81ea\u542f", "\u901a\u77e5", "\u7535\u6c60"};
         for (int i = 0; i < sysTv.length; i++) {
             Caps.Item it = find(caps, sysKeys[i]);
             boolean ok = it != null && it.ok;
             TextView t = sysTv[i];
-            if (i == 4 && ok) {
-                int[] sz = ScreenCap.size();
-                t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f);
-                t.setText("\u622a\u56fe \u2713 " + sz[0] + "\u00d7" + sz[1]);
-            } else {
-                t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-                t.setText(sysNames[i] + (ok ? " \u2713" : " \u2717"));
-            }
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            t.setText(sysNames[i] + (ok ? " \u2713" : " \u2717"));
             t.setTextColor(ok ? 0xFF5EE59A : 0xFF5A6472);
         }
-
-        Caps.Item bt = find(caps, "bt");
-        boolean btOk = bt != null && bt.ok;
-        comTv[0].setText(btOk ? "\u84dd\u7259\u63e1\u624b \u2713" : "\u84dd\u7259\u63e1\u624b \u2717");
-        comTv[0].setTextColor(btOk ? 0xFF5EE59A : 0xFF5A6472);
-        String[] comKeys = {"sameNet", "netAuto"};
-        String[] comNames = {"\u540c\u7f51\u8bc6\u522b", "\u7f51\u7edc\u81ea\u5207"};
-        for (int i = 0; i < 2; i++) {
-            Caps.Item it = find(caps, comKeys[i]);
-            boolean ok = it != null && it.ok;
-            comTv[i + 1].setText(comNames[i] + (ok ? " \u2713" : " \u2717"));
-            comTv[i + 1].setTextColor(ok ? 0xFF5EE59A : 0xFF5A6472);
-        }
-        boolean sonic = Sonic.linked();
-        comTv[3].setText("\u58f0\u6ce2\u4e92\u8054" + (sonic ? " \u2713" : " \u2717"));
-        comTv[3].setTextColor(sonic ? 0xFF5EE59A : 0xFF5A6472);
+        Caps.Item na = find(caps, "netAuto");
+        boolean naOk = na != null && na.ok;
+        comTv[0].setText("\u7f51\u7edc\u81ea\u5207" + (naOk ? " \u2713" : " \u2717"));
+        comTv[0].setTextColor(naOk ? 0xFF5EE59A : 0xFF5A6472);
 
         // 链路层
         int lv = AgentService.stateLevel();
@@ -965,14 +797,6 @@ public class GlobeActivity extends Activity {
         pollTs();
         String tt = tsText;
         setVal(1, tt == null ? "Tailscale …" : tt, tt != null && tt.contains("/") && !tt.contains("0/"));
-        boolean wd = Watchdog.healthy();
-        setVal(2, wd ? "正常" : "待修", wd);
-        String net = NetGuard.stateText();
-        setVal(3, net, net.contains("在线"));
-        boolean capOk = ScreenCap.isReady();
-        AgentAccessibility a0 = AgentAccessibility.get();
-        boolean accOk = a0 != null && a0.isEnabledOnSystem();
-        setVal(4, "dump 即时 · 截图 按需", accOk && capOk);
         updateRate();
         pollPing();
     }
@@ -1122,144 +946,6 @@ public class GlobeActivity extends Activity {
     // ================= 链路详情层：原自检页能力迁入 =================
     private TextView verTv, speedTv;
     private View statusBar2;
-    private View linkSheet;
-    private final TextView[] linkVals = new TextView[8];
-    private static final String[] LINK_NAMES = {
-            "云端链路", "内网穿透", "无障碍服务", "截图通道",
-            "蓝牙通道", "看门狗", "网络守卫", "视觉链路"};
-
-    private void buildLinkSheet(FrameLayout root) {
-        FrameLayout sheet = new FrameLayout(this);
-        sheet.setBackgroundColor(0xF5070A10);
-        sheet.setClickable(true);
-        sheet.setVisibility(View.GONE);
-
-        ScrollView sv = new ScrollView(this);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(30), dp(58), dp(30), dp(40));
-        sv.addView(col);
-
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("链路");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
-        title.setTextColor(0xFFEDF1F8);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = new TextView(this);
-        close.setText("关闭");
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        close.setTextColor(0xFF8B94A3);
-        close.setPadding(dp(14), dp(10), 0, dp(10));
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { linkSheet.setVisibility(View.GONE); }
-        });
-        head.addView(close);
-        col.addView(head);
-
-        TextView hint = new TextView(this);
-        hint.setText("物种进化执行端 · 自检");
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        hint.setTextColor(0xFF626C7A);
-        hint.setPadding(0, dp(6), 0, dp(14));
-        col.addView(hint);
-
-        for (int i = 0; i < 8; i++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(13), 0, dp(13));
-
-            TextView n = new TextView(this);
-            n.setText(LINK_NAMES[i]);
-            n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            n.setTextColor(0xFFB7C0CE);
-            row.addView(n, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 0.40f));
-
-            TextView v = new TextView(this);
-            v.setText("检查中");
-            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            v.setTextColor(0xFF626C7A);
-            v.setGravity(Gravity.END);
-            row.addView(v, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 0.60f));
-            linkVals[i] = v;
-            col.addView(row);
-
-            View line = new View(this);
-            line.setBackgroundColor(0x12FFFFFF);
-            col.addView(line, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
-        }
-
-        LinearLayout ops = new LinearLayout(this);
-        ops.setPadding(0, dp(26), 0, 0);
-        ops.addView(pill("重新连接", 0x1A5EE59A, 0xFF5EE59A, new View.OnClickListener() {
-            @Override public void onClick(View v) { AgentService.restart(GlobeActivity.this); }
-        }), new LinearLayout.LayoutParams(0, dp(44), 1f));
-        TextView gap = new TextView(this);
-        gap.setWidth(dp(12));
-        ops.addView(gap, new LinearLayout.LayoutParams(dp(12), dp(1)));
-        ops.addView(pill("完整详情", 0x14FFFFFF, 0xFFB7C0CE, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(GlobeActivity.this, MainActivity.class));
-            }
-        }), new LinearLayout.LayoutParams(0, dp(44), 1f));
-        col.addView(ops);
-
-        sheet.addView(sv, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        root.addView(sheet, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        linkSheet = sheet;
-    }
-
-    private TextView pill(String text, int bg, int fg, View.OnClickListener l) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tv.setTextColor(fg);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(22));
-        g.setColor(bg);
-        tv.setBackground(g);
-        tv.setOnClickListener(l);
-        return tv;
-    }
-
-    private void refreshLink() {
-        if (linkSheet == null || linkSheet.getVisibility() != View.VISIBLE) return;
-        AgentAccessibility acc = AgentAccessibility.get();
-        boolean accOn = acc != null && acc.isEnabledOnSystem();
-        boolean cap = ScreenCap.isReady();
-        int level = AgentService.stateLevel();
-
-        setLink(0, AgentService.channelText(), level == 2);
-        String tail = NativeNet.tailIp();
-        boolean tailOn = tail != null && !tail.isEmpty();
-        setLink(1, tailOn ? "Tailscale " + tail : "未连", tailOn);
-        setLink(2, accOn ? "运行中" : "未开启", accOn);
-        setLink(3, ScreenCap.stateText(), cap);
-        boolean bt = BtBridge.connected();
-        setLink(4, bt ? "已握手" : BtBridge.stateText(), bt);
-        boolean wd = Watchdog.healthy();
-        setLink(5, wd ? "正常" : "待修", wd);
-        String net = NetGuard.stateText();
-        setLink(6, net, net.contains("在线"));
-        setLink(7, "dump 即时 · 截图 按需", accOn && cap);
-    }
-
-    private void setLink(int i, String text, boolean ok) {
-        TextView v = linkVals[i];
-        if (v == null) return;
-        if (!text.contentEquals(v.getText())) v.setText(text);
-        v.setTextColor(ok ? 0xFF5EE59A : 0xFF8B94A3);
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
@@ -1337,8 +1023,6 @@ public class GlobeActivity extends Activity {
 
         ipSelf.setText(lan == null ? "无内网" : lan);
         ipSelf.setTextColor(lan == null ? C_DIM : C_LAN);
-        ipMid.setText(tail == null ? "未连" : tail);
-        ipMid.setTextColor(tail == null ? C_DIM : C_TAIL);
         ipPub.setText(pub == null ? "获取中…" : pub);
         ipPub.setTextColor(pub == null ? C_DIM : C_WAN);
 
@@ -1354,12 +1038,6 @@ public class GlobeActivity extends Activity {
         ipPeer.setTextColor(peer == null ? C_DIM : C_LAN);
     }
 
-    private void seg(SpannableStringBuilder sb, String txt, int color) {
-        int a = sb.length();
-        sb.append(txt);
-        sb.setSpan(new ForegroundColorSpan(color), a, sb.length(),
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-    }
 
     /** 最近 60 个采样的折线，量程自适应 */
     static class SparkView extends View {
